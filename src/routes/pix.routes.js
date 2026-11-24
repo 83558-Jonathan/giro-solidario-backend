@@ -10,5 +10,6 @@ router.post('/criar-cobranca', pixController.criarCobrancaPix);
 router.get('/status/:transacaoId', validateObjectId(['transacaoId']), pixController.verificarStatus);
 router.post('/renovar-cobranca', pixController.renovarCobrancaPix);
 router.post('/cancelar-expirado', pixController.cancelarExpirado);
+router.post('/entrar-fila-espera', pixController.entrarNaFilaEspera);
 
 module.exports = router;
