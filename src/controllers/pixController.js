@@ -406,12 +406,10 @@ const criarCobrancaPix = async (req, res) => {
     const status = error.response?.status
     const apiError = error.response?.data?.error || error.message
     if (status === 401 || /invalid or inactive api key/i.test(apiError)) {
-      return res
-        .status(503)
-        .json({
-          success: false,
-          error: 'Servico temporariamente indisponivel.'
-        })
+      return res.status(503).json({
+        success: false,
+        error: 'Servico temporariamente indisponivel.'
+      })
     }
     res
       .status(500)
@@ -676,34 +674,90 @@ const cancelarExpirado = async (req, res) => {
 // ===========================================
 const removerVermelhosInadimplentes = async () => {
   try {
-    const umaHoraAtras = new Date(Date.now() - 60 * 60 * 1000)
+    // ⬇️ Mudamos para 59 minutos para dar 1 minuto de margem ao cron
+    const umaHoraAtras = new Date(Date.now() - 59 * 60 * 1000)
     const rodadas = await Rodada.find({ status: 'em_andamento' })
+    let removidos = 0
 
     for (const rodada of rodadas) {
+      // Filtra quem tem mais de 1 hora (usando <= para pegar exatamente no limite)
       const inadimplentes = rodada.participantes.filter(
         p =>
           p.cor === 'vermelho' &&
           !p.depositoConfirmado &&
-          p.dataEntrada < umaHoraAtras
+          p.dataEntrada &&
+          new Date(p.dataEntrada) <= umaHoraAtras
       )
 
+      if (inadimplentes.length === 0) continue
+
       for (const p of inadimplentes) {
-        if (p.transacaoId) {
-          // Reaproveita a função que joga para a fila
-          const reqFake = {
-            body: { transacaoId: p.transacaoId },
-            usuario: { id: p.usuario.toString() }
+        try {
+          // 1. Cancela a transação no banco
+          if (p.transacaoId) {
+            await Transacao.updateOne(
+              { _id: p.transacaoId, status: 'pendente' },
+              { $set: { status: 'cancelada_expirada' } }
+            )
           }
-          const resFake = { status: () => ({ json: () => {} }), json: () => {} }
-          await entrarNaFilaEspera(reqFake, resFake)
+
+          // 2. Remove da rodada
+          await Rodada.updateOne(
+            { _id: rodada._id },
+            {
+              $pull: {
+                participantes: { usuario: p.usuario },
+                vermelhos: p.usuario
+              }
+            }
+          )
+
+          // 3. Bloqueia o usuário de entrar na mesma rodada e tira da fila
+          await User.updateOne(
+            { _id: p.usuario },
+            {
+              $set: {
+                aguardandoVermelho: false,
+                posicaoFila: null,
+                rodadaBloqueada: rodada._id
+              }
+            }
+          )
+
+          removidos++
           console.log(
-            `[CRON] Usuário ${p.usuario} movido para fila por inatividade.`
+            `[CRON] ✅ Usuário ${p.usuario} removido da ${rodada.nome} por inatividade (>1h).`
+          )
+        } catch (err) {
+          // Se der erro em um usuário específico, loga e continua para o próximo
+          console.error(
+            `[CRON] ❌ Erro ao remover usuário ${p.usuario} da ${rodada.nome}:`,
+            err.message
           )
         }
       }
+
+      // 4. Atualiza o contador de pagos da rodada após as remoções
+      const rodadaAtualizada = await Rodada.findById(rodada._id)
+      if (rodadaAtualizada) {
+        const pagosRestantes = rodadaAtualizada.participantes.filter(
+          p => p.cor === 'vermelho' && p.depositoConfirmado
+        ).length
+
+        await Rodada.updateOne(
+          { _id: rodada._id },
+          { $set: { totalDepositosConfirmados: pagosRestantes } }
+        )
+      }
+    }
+
+    if (removidos > 0) {
+      console.log(
+        `✅ [CRON] Total de inadimplentes removidos nesta rodada de verificação: ${removidos}`
+      )
     }
   } catch (err) {
-    console.error('[removerVermelhosInadimplentes] Erro:', err.message)
+    console.error('[removerVermelhosInadimplentes] Erro Geral:', err.message)
   }
 }
 

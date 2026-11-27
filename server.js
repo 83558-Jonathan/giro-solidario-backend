@@ -46,13 +46,13 @@ const notificationService = require('./src/services/notificationService')
 // JOBS E CRON
 // ===========================================
 
-// Limpeza de vermelhos inadimplentes (1h)
-cron.schedule('0 * * * *', () => {
+// Limpeza de vermelhos inadimplentes (roda a cada 5 minutos para ser rápido)
+cron.schedule('*/5 * * * *', () => {
   console.log(
-    '⏰ [CRON-HORARIO] Executando limpeza de vermelhos inadimplentes...'
+    '⏰ [CRON-5min] Executando limpeza de vermelhos inadimplentes...'
   )
   removerVermelhosInadimplentes().catch(err =>
-    console.error('Erro na limpeza horária:', err)
+    console.error('Erro na limpeza de inadimplentes:', err)
   )
 })
 
