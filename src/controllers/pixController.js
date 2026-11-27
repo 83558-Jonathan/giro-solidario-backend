@@ -3,8 +3,8 @@ const Transacao = require('../models/Transacao')
 const Rodada = require('../models/Rodada')
 const User = require('../models/User')
 const ChatMessage = require('../models/ChatMessage')
-const axios = require('axios') // ⬅ Necessário para o Facebook CAPI
-const crypto = require('crypto') // ⬅ Necessário para o hash SHA-256
+const axios = require('axios')
+const crypto = require('crypto')
 
 const pushService = require('../services/pushService')
 const activityService = require('../services/activityService')
@@ -53,7 +53,7 @@ async function enviarPurchaseFacebook (transacao, usuario) {
           event_name: 'Purchase',
           event_time: Math.floor(Date.now() / 1000),
           action_source: 'website',
-          event_id: `purchase_${transacao._id}`, // Deve ser igual ao do Frontend
+          event_id: `purchase_${transacao._id}`,
           user_data: {
             em: [hashData(usuario.email)],
             ct: [hashData(usuario.cpf)],
@@ -173,11 +173,9 @@ async function processarPagamentoComControle (transacaoId, source = 'webhook') {
     const usuarioPagador = await User.findById(transacao.pagador)
     const nomePagador = usuarioPagador ? usuarioPagador.nome : 'Alguem'
 
-    // ⬇️ AQUI ACONTECE A MÁGICA DO FACEBOOK CAPI ⬇️
     if (usuarioPagador) {
       enviarPurchaseFacebook(transacao, usuarioPagador).catch(console.error)
     }
-    // ⬆️ FIM DA CHAMADA DO CAPI ⬆️
 
     const indicadorId =
       usuarioPagador?.indicadoPor || participante.indicadoPor || null
@@ -674,13 +672,11 @@ const cancelarExpirado = async (req, res) => {
 // ===========================================
 const removerVermelhosInadimplentes = async () => {
   try {
-    // ⬇️ Mudamos para 59 minutos para dar 1 minuto de margem ao cron
     const umaHoraAtras = new Date(Date.now() - 59 * 60 * 1000)
     const rodadas = await Rodada.find({ status: 'em_andamento' })
     let removidos = 0
 
     for (const rodada of rodadas) {
-      // Filtra quem tem mais de 1 hora (usando <= para pegar exatamente no limite)
       const inadimplentes = rodada.participantes.filter(
         p =>
           p.cor === 'vermelho' &&
@@ -690,6 +686,14 @@ const removerVermelhosInadimplentes = async () => {
       )
 
       if (inadimplentes.length === 0) continue
+
+      // Pega a última posição da fila para colocar os inadimplentes no final
+      const ultimoNaFila = await User.findOne({
+        aguardandoVermelho: true
+      }).sort({ posicaoFila: -1 })
+      let proximaPosicao = ultimoNaFila
+        ? (ultimoNaFila.posicaoFila || 0) + 1
+        : 1
 
       for (const p of inadimplentes) {
         try {
@@ -712,24 +716,28 @@ const removerVermelhosInadimplentes = async () => {
             }
           )
 
-          // 3. Bloqueia o usuário de entrar na mesma rodada e tira da fila
+          // 3. Manda para o FINAL da fila de espera (e bloqueia a rodada atual)
           await User.updateOne(
             { _id: p.usuario },
             {
               $set: {
-                aguardandoVermelho: false,
-                posicaoFila: null,
-                rodadaBloqueada: rodada._id
+                aguardandoVermelho: true, // Volta para a fila
+                posicaoFila: proximaPosicao, // Final da fila
+                dataEntradaFila: new Date(),
+                rodadaBloqueada: rodada._id // Impede de voltar pra mesma rodada
               }
             }
           )
 
+          proximaPosicao++ // Incrementa para o próximo inadimplente
           removidos++
+
           console.log(
-            `[CRON] ✅ Usuário ${p.usuario} removido da ${rodada.nome} por inatividade (>1h).`
+            `[CRON] ✅ Usuário ${p.usuario} removido da ${
+              rodada.nome
+            } e enviado para o final da fila (Posição: ${proximaPosicao - 1}).`
           )
         } catch (err) {
-          // Se der erro em um usuário específico, loga e continua para o próximo
           console.error(
             `[CRON] ❌ Erro ao remover usuário ${p.usuario} da ${rodada.nome}:`,
             err.message
@@ -753,7 +761,7 @@ const removerVermelhosInadimplentes = async () => {
 
     if (removidos > 0) {
       console.log(
-        `✅ [CRON] Total de inadimplentes removidos nesta rodada de verificação: ${removidos}`
+        `✅ [CRON] Total de inadimplentes removidos e enviados para a fila: ${removidos}`
       )
     }
   } catch (err) {

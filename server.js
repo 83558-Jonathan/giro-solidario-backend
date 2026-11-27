@@ -48,9 +48,7 @@ const notificationService = require('./src/services/notificationService')
 
 // Limpeza de vermelhos inadimplentes (roda a cada 5 minutos para ser rápido)
 cron.schedule('*/5 * * * *', () => {
-  console.log(
-    '⏰ [CRON-5min] Executando limpeza de vermelhos inadimplentes...'
-  )
+  console.log('⏰ [CRON-5min] Executando limpeza de vermelhos inadimplentes...')
   removerVermelhosInadimplentes().catch(err =>
     console.error('Erro na limpeza de inadimplentes:', err)
   )
