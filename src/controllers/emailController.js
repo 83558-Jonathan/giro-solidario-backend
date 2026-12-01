@@ -203,8 +203,6 @@ async function enviarEmailBoasVindas (
 // ===========================================
 // EMAIL 2: QR Code PIX (MELHORADO)
 // ===========================================
-// 🎯 MUDANÇA: CTA vai direto para /pagamento/:transacaoId
-// (antes ia pro /dashboard e o usuário tinha que procurar)
 async function enviarEmailQrCodePix (
   usuario,
   transacao,
@@ -231,7 +229,6 @@ async function enviarEmailQrCodePix (
     : `data:image/png;base64,${qrCodeImage}`
   const transacaoId = transacao?._id || transacao?.id
 
-  // ⬇️ Link direto para o pagamento (não mais /dashboard)
   const linkPagamento = transacaoId
     ? `${frontendUrl}/pagamento/${transacaoId}`
     : `${frontendUrl}/dashboard`
@@ -244,7 +241,7 @@ async function enviarEmailQrCodePix (
       `<strong>Valor a pagar:</strong> ${valorFmt}<br>
        <strong>Prazo:</strong> 1 hora para pagar
        <br><br>
-       <span style="color:#991b1b;">Atencao: se nao pagar no prazo, sua vaga sera liberada automaticamente para outro participante.</span>`
+       <span style="color:#991b1b;">Atencao: se nao pagar no prazo, seu acesso sera DELETADO e a vaga liberada para outro participante.</span>`
     )}
 
     <div style="text-align:center;margin:24px 0;">
@@ -385,17 +382,14 @@ async function enviarEmailPremio (usuario, rodada, valor) {
 }
 
 // ===========================================
-// EMAIL 5: Progressão de cor (MELHORADO)
+// EMAIL 5: Progressão de cor
 // ===========================================
-// 🎯 MUDANÇA: templates específicos por cor, celebrativos
-// 🎯 MUDANÇA: retorna false se concluido (evita duplicata com enviarEmailPremio)
 async function enviarEmailRodadaAvancada (
   usuario,
   rodada,
   corNova,
   corAnterior
 ) {
-  // ⬇️ PROTEÇÃO: concluido é tratado por enviarEmailPremio
   if (corNova === 'concluido') {
     console.log(
       `[email] enviarEmailRodadaAvancada SKIP (concluido → enviarEmailPremio cuida)`
@@ -465,7 +459,6 @@ async function enviarEmailRodadaAvancada (
       break
 
     case 'vermelho':
-      // Caso raro: usuário entrou como vermelho numa rodada nova
       config = {
         cor: '#ef4444',
         emoji: '💳',
@@ -478,7 +471,7 @@ async function enviarEmailRodadaAvancada (
           'Após o pagamento, você sobe para AZUL quando todos os outros vermelhos pagarem.',
         ctaTexto: 'PAGAR AGORA',
         ctaUrl: `${frontendUrl}/dashboard`,
-        dica: 'O prazo é de 1 hora. Sem pagamento, sua vaga é liberada.'
+        dica: 'O prazo é de 1 hora. Sem pagamento, seu acesso será deletado.'
       }
       break
 

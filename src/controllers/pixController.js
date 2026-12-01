@@ -3,8 +3,8 @@ const Transacao = require('../models/Transacao')
 const Rodada = require('../models/Rodada')
 const User = require('../models/User')
 const ChatMessage = require('../models/ChatMessage')
-const axios = require('axios')
-const crypto = require('crypto')
+const axios = require('axios') // ⬅ Necessário para o Facebook CAPI
+const crypto = require('crypto') // ⬅ Necessário para o hash SHA-256
 
 const pushService = require('../services/pushService')
 const activityService = require('../services/activityService')
@@ -53,7 +53,7 @@ async function enviarPurchaseFacebook (transacao, usuario) {
           event_name: 'Purchase',
           event_time: Math.floor(Date.now() / 1000),
           action_source: 'website',
-          event_id: `purchase_${transacao._id}`,
+          event_id: `purchase_${transacao._id}`, // Deve ser igual ao do Frontend
           user_data: {
             em: [hashData(usuario.email)],
             ct: [hashData(usuario.cpf)],
@@ -585,7 +585,7 @@ const renovarCobrancaPix = async (req, res) => {
 }
 
 // ===========================================
-// NOVO: ENTRAR NA FILA DE ESPERA (Em vez de deletar)
+// ENTRAR NA FILA DE ESPERA (Fallback antigo)
 // ===========================================
 const entrarNaFilaEspera = async (req, res) => {
   const { transacaoId } = req.body
@@ -660,7 +660,7 @@ const entrarNaFilaEspera = async (req, res) => {
 }
 
 // ===========================================
-// CANCELAR EXPIRADO (Fallback antigo)
+// CANCELAR EXPIRADO
 // ===========================================
 const cancelarExpirado = async (req, res) => {
   req.body.transacaoId = req.body.transacaoId || req.params.transacaoId
@@ -668,11 +668,12 @@ const cancelarExpirado = async (req, res) => {
 }
 
 // ===========================================
-// REMOVER VERMELHOS INADIMPLENTES (CRON JOB)
+// REMOVER E DELETAR VERMELHOS INADIMPLENTES (CRON JOB)
 // ===========================================
 const removerVermelhosInadimplentes = async () => {
   try {
-    const umaHoraAtras = new Date(Date.now() - 59 * 60 * 1000)
+    // 75 minutos (1 hora de pagamento + 15 min de carência)
+    const tempoLimite = new Date(Date.now() - 75 * 60 * 1000)
     const rodadas = await Rodada.find({ status: 'em_andamento' })
     let removidos = 0
 
@@ -682,18 +683,10 @@ const removerVermelhosInadimplentes = async () => {
           p.cor === 'vermelho' &&
           !p.depositoConfirmado &&
           p.dataEntrada &&
-          new Date(p.dataEntrada) <= umaHoraAtras
+          new Date(p.dataEntrada) <= tempoLimite
       )
 
       if (inadimplentes.length === 0) continue
-
-      // Pega a última posição da fila para colocar os inadimplentes no final
-      const ultimoNaFila = await User.findOne({
-        aguardandoVermelho: true
-      }).sort({ posicaoFila: -1 })
-      let proximaPosicao = ultimoNaFila
-        ? (ultimoNaFila.posicaoFila || 0) + 1
-        : 1
 
       for (const p of inadimplentes) {
         try {
@@ -716,30 +709,16 @@ const removerVermelhosInadimplentes = async () => {
             }
           )
 
-          // 3. Manda para o FINAL da fila de espera (e bloqueia a rodada atual)
-          await User.updateOne(
-            { _id: p.usuario },
-            {
-              $set: {
-                aguardandoVermelho: true, // Volta para a fila
-                posicaoFila: proximaPosicao, // Final da fila
-                dataEntradaFila: new Date(),
-                rodadaBloqueada: rodada._id // Impede de voltar pra mesma rodada
-              }
-            }
-          )
+          // 3. DELETA O USUÁRIO DO BANCO DE DADOS (Conforme sua regra)
+          await User.findByIdAndDelete(p.usuario)
 
-          proximaPosicao++ // Incrementa para o próximo inadimplente
           removidos++
-
           console.log(
-            `[CRON] ✅ Usuário ${p.usuario} removido da ${
-              rodada.nome
-            } e enviado para o final da fila (Posição: ${proximaPosicao - 1}).`
+            `[CRON] 🗑️ Usuário ${p.usuario} DELETADO por inatividade (>75min) na ${rodada.nome}.`
           )
         } catch (err) {
           console.error(
-            `[CRON] ❌ Erro ao remover usuário ${p.usuario} da ${rodada.nome}:`,
+            `[CRON] ❌ Erro ao deletar usuário ${p.usuario} da ${rodada.nome}:`,
             err.message
           )
         }
@@ -761,7 +740,7 @@ const removerVermelhosInadimplentes = async () => {
 
     if (removidos > 0) {
       console.log(
-        `✅ [CRON] Total de inadimplentes removidos e enviados para a fila: ${removidos}`
+        `✅ [CRON] Total de inadimplentes deletados do banco: ${removidos}`
       )
     }
   } catch (err) {
@@ -806,7 +785,6 @@ const enviarPixSaque = async (
         pixKeyType: tipoChavePix.toUpperCase()
       }
     }
-    // AbacatePay V2 endpoint para transferência (cashout)
     const response = await abacateV2.post('/v2/transparents/payout', payload)
     return { success: true, transferId: response.data.data.id }
   } catch (error) {
